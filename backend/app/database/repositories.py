@@ -3,6 +3,10 @@ import uuid
 from .database import connection
 
 
+# ============================================================
+# VOICE ENROLLMENT
+# ============================================================
+
 def create_pending_profile(sample_paths):
     profile_id = f"VP-{uuid.uuid4().hex[:10].upper()}"
 
@@ -91,6 +95,10 @@ def list_pending_profiles():
         return [dict(r) for r in rows]
 
 
+# ============================================================
+# EMPLOYEES
+# ============================================================
+
 def create_employee(
     employee_id,
     name,
@@ -131,6 +139,163 @@ def get_employee(employee_id):
 
         return dict(row) if row else None
 
+
+def update_employee(
+    employee_id,
+    name,
+    position,
+    role,
+    permissions,
+):
+    with connection() as conn:
+
+        employee = conn.execute(
+            """
+            SELECT id
+            FROM employees
+            WHERE employee_id = ?
+            """,
+            (employee_id,),
+        ).fetchone()
+
+        if not employee:
+            raise ValueError("Employee not found")
+
+        db_employee_id = employee["id"]
+
+        conn.execute(
+            """
+            UPDATE employees
+            SET
+                name = ?,
+                position = ?,
+                role = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                name,
+                position,
+                role,
+                db_employee_id,
+            ),
+        )
+
+        conn.execute(
+            """
+            DELETE FROM employee_permissions
+            WHERE employee_id = ?
+            """,
+            (db_employee_id,),
+        )
+
+        for permission in permissions:
+            conn.execute(
+                """
+                INSERT INTO employee_permissions(
+                    employee_id,
+                    permission_name
+                )
+                VALUES (?, ?)
+                """,
+                (
+                    db_employee_id,
+                    permission,
+                ),
+            )
+
+        conn.execute(
+            """
+            INSERT INTO audit_logs(
+                employee_id,
+                event,
+                details
+            )
+            VALUES (?, ?, ?)
+            """,
+            (
+                db_employee_id,
+                "EMPLOYEE_UPDATED",
+                (
+                    f"name={name}; "
+                    f"position={position}; "
+                    f"role={role}; "
+                    f"permissions={','.join(permissions)}"
+                ),
+            ),
+        )
+
+
+def set_employee_active(
+    employee_id,
+    active,
+):
+    with connection() as conn:
+
+        row = conn.execute(
+            """
+            SELECT id
+            FROM employees
+            WHERE employee_id = ?
+            """,
+            (employee_id,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError("Employee not found")
+
+        status = "ACTIVE" if active else "INACTIVE"
+
+        conn.execute(
+            """
+            UPDATE employees
+            SET
+                active = ?,
+                status = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                1 if active else 0,
+                status,
+                row["id"],
+            ),
+        )
+
+        conn.execute(
+            """
+            UPDATE speaker_profiles
+            SET
+                status = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE employee_id = ?
+            """,
+            (
+                status,
+                row["id"],
+            ),
+        )
+
+        conn.execute(
+            """
+            INSERT INTO audit_logs(
+                employee_id,
+                event,
+                details
+            )
+            VALUES (?, ?, ?)
+            """,
+            (
+                row["id"],
+                "ACCOUNT_STATUS_CHANGED",
+                status,
+            ),
+        )
+
+
+# ============================================================
+# PROFILE APPROVAL
+# ============================================================
 
 def assign_profile(
     profile_id,
@@ -246,72 +411,9 @@ def assign_profile(
         )
 
 
-def set_employee_active(
-    employee_id,
-    active,
-):
-    with connection() as conn:
-
-        row = conn.execute(
-            """
-            SELECT id
-            FROM employees
-            WHERE employee_id = ?
-            """,
-            (employee_id,),
-        ).fetchone()
-
-        if not row:
-            raise ValueError("Employee not found")
-
-        status = "ACTIVE" if active else "INACTIVE"
-
-        conn.execute(
-            """
-            UPDATE employees
-            SET
-                active = ?,
-                status = ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-            """,
-            (
-                1 if active else 0,
-                status,
-                row["id"],
-            ),
-        )
-
-        conn.execute(
-            """
-            UPDATE speaker_profiles
-            SET
-                status = ?,
-                updated_at = CURRENT_TIMESTAMP
-            WHERE employee_id = ?
-            """,
-            (
-                status,
-                row["id"],
-            ),
-        )
-
-        conn.execute(
-            """
-            INSERT INTO audit_logs(
-                employee_id,
-                event,
-                details
-            )
-            VALUES (?, ?, ?)
-            """,
-            (
-                row["id"],
-                "ACCOUNT_STATUS_CHANGED",
-                status,
-            ),
-        )
-
+# ============================================================
+# ACTIVE VOICE PROFILES
+# ============================================================
 
 def get_active_profiles():
     with connection() as conn:
@@ -370,6 +472,10 @@ def set_profile_embedding(
         )
 
 
+# ============================================================
+# RBAC
+# ============================================================
+
 def check_employee_permission(
     employee_id,
     permission_name,
@@ -398,7 +504,10 @@ def check_employee_permission(
                 "reason": "Employee not found",
             }
 
-        if not employee["active"] or employee["status"] != "ACTIVE":
+        if (
+            not employee["active"]
+            or employee["status"] != "ACTIVE"
+        ):
             return {
                 "authorized": False,
                 "reason": "Employee account is not active",
@@ -432,3 +541,280 @@ def check_employee_permission(
             "role": employee["role"],
             "permission": permission_name,
         }
+
+
+# ============================================================
+# ADMIN DASHBOARD
+# ============================================================
+
+def get_dashboard_stats():
+    with connection() as conn:
+
+        total_employees = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM employees
+            """
+        ).fetchone()["count"]
+
+        active_employees = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM employees
+            WHERE active = 1
+            """
+        ).fetchone()["count"]
+
+        inactive_employees = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM employees
+            WHERE active = 0
+            """
+        ).fetchone()["count"]
+
+        total_profiles = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM speaker_profiles
+            """
+        ).fetchone()["count"]
+
+        pending_profiles = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM speaker_profiles
+            WHERE status = 'PENDING'
+            """
+        ).fetchone()["count"]
+
+        active_profiles = conn.execute(
+            """
+            SELECT COUNT(*) AS count
+            FROM speaker_profiles
+            WHERE status = 'ACTIVE'
+            """
+        ).fetchone()["count"]
+
+        return {
+            "total_employees": total_employees,
+            "active_employees": active_employees,
+            "inactive_employees": inactive_employees,
+            "total_profiles": total_profiles,
+            "pending_profiles": pending_profiles,
+            "active_profiles": active_profiles,
+        }
+
+
+def list_all_employees():
+    with connection() as conn:
+
+        rows = conn.execute(
+            """
+            SELECT
+                e.employee_id,
+                e.name,
+                e.position,
+                e.role,
+                e.status,
+                e.active,
+                e.created_at,
+                e.updated_at,
+
+                sp.profile_id AS voice_profile_id,
+                sp.status AS voice_profile_status,
+                sp.sample_count,
+                sp.embedding_path
+
+            FROM employees e
+
+            LEFT JOIN speaker_profiles sp
+                ON sp.employee_id = e.id
+
+            ORDER BY e.created_at DESC
+            """
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+def get_employee_details(employee_id):
+    with connection() as conn:
+
+        employee = conn.execute(
+            """
+            SELECT
+                e.employee_id,
+                e.name,
+                e.position,
+                e.role,
+                e.status,
+                e.active,
+                e.created_at,
+                e.updated_at,
+
+                sp.profile_id AS voice_profile_id,
+                sp.status AS voice_profile_status,
+                sp.sample_count,
+                sp.embedding_path
+
+            FROM employees e
+
+            LEFT JOIN speaker_profiles sp
+                ON sp.employee_id = e.id
+
+            WHERE e.employee_id = ?
+            """,
+            (employee_id,),
+        ).fetchone()
+
+        if not employee:
+            return None
+
+        result = dict(employee)
+
+        permissions = conn.execute(
+            """
+            SELECT permission_name
+            FROM employee_permissions ep
+
+            JOIN employees e
+                ON e.id = ep.employee_id
+
+            WHERE e.employee_id = ?
+
+            ORDER BY permission_name
+            """,
+            (employee_id,),
+        ).fetchall()
+
+        result["permissions"] = [
+            row["permission_name"]
+            for row in permissions
+        ]
+
+        return result
+
+
+# ============================================================
+# VOICE PROFILES
+# ============================================================
+
+def get_all_voice_profiles():
+    with connection() as conn:
+
+        rows = conn.execute(
+            """
+            SELECT
+                sp.profile_id,
+                sp.status,
+                sp.sample_count,
+                sp.embedding_path,
+                sp.created_at,
+                sp.updated_at,
+
+                e.employee_id,
+                e.name,
+                e.position,
+                e.role,
+                e.status AS employee_status,
+                e.active
+
+            FROM speaker_profiles sp
+
+            LEFT JOIN employees e
+                ON e.id = sp.employee_id
+
+            ORDER BY sp.created_at DESC
+            """
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+# ============================================================
+# AUDIT LOGS
+# ============================================================
+
+def get_all_audit_logs(limit=100):
+    with connection() as conn:
+
+        rows = conn.execute(
+            """
+            SELECT
+                a.id,
+                a.event,
+                a.details,
+                a.created_at,
+
+                e.employee_id,
+                e.name,
+
+                sp.profile_id
+
+            FROM audit_logs a
+
+            LEFT JOIN employees e
+                ON e.id = a.employee_id
+
+            LEFT JOIN speaker_profiles sp
+                ON sp.id = a.profile_id
+
+            ORDER BY a.created_at DESC
+
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
+
+# ============================================================
+# DELETE VOICE PROFILE
+# ============================================================
+
+def delete_voice_profile(profile_id):
+    with connection() as conn:
+
+        profile = conn.execute(
+            """
+            SELECT
+                id,
+                employee_id
+            FROM speaker_profiles
+            WHERE profile_id = ?
+            """,
+            (profile_id,),
+        ).fetchone()
+
+        if not profile:
+            raise ValueError(
+                "Voice profile not found"
+            )
+
+        conn.execute(
+            """
+            INSERT INTO audit_logs(
+                employee_id,
+                profile_id,
+                event,
+                details
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                profile["employee_id"],
+                profile["id"],
+                "PROFILE_DELETED",
+                f"Voice profile {profile_id} deleted",
+            ),
+        )
+
+        conn.execute(
+            """
+            DELETE FROM speaker_profiles
+            WHERE id = ?
+            """,
+            (profile["id"],),
+        )
