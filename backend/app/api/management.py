@@ -26,6 +26,8 @@ from app.database.repositories import (
     get_all_audit_logs,
     update_employee,
     delete_voice_profile,
+    delete_employee,
+    
 )
 
 
@@ -499,7 +501,35 @@ def delete_profile(
         "profile_id": profile_id,
     }
 
+# ============================================================
+# DELETE EMPLOYEE
+# ============================================================
 
+@router.delete("/employees/{employee_id}")
+def delete_employee_account(
+    employee_id: str,
+):
+    """
+    Permanently delete an employee and
+    all associated voice identity data.
+    """
+
+    try:
+        delete_employee(
+            employee_id
+        )
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=404,
+            detail=str(e),
+        )
+
+    return {
+        "success": True,
+        "message": "Employee deleted permanently",
+        "employee_id": employee_id,
+    }
 # ============================================================
 # AUDIT LOGS
 # ============================================================

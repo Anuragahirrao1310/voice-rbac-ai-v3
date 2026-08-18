@@ -294,6 +294,138 @@ def set_employee_active(
 
 
 # ============================================================
+# DELETE EMPLOYEE
+# ============================================================
+
+def delete_employee(employee_id):
+    """
+    Permanently delete an employee and all associated voice
+    identity data.
+    """
+
+    with connection() as conn:
+
+        employee = conn.execute(
+            """
+            SELECT id, employee_id, name
+            FROM employees
+            WHERE employee_id = ?
+            """,
+            (employee_id,),
+        ).fetchone()
+
+        if not employee:
+            raise ValueError("Employee not found")
+
+        db_employee_id = employee["id"]
+
+        profiles = conn.execute(
+            """
+            SELECT id, profile_id, embedding_path
+            FROM speaker_profiles
+            WHERE employee_id = ?
+            """,
+            (db_employee_id,),
+        ).fetchall()
+
+        profile_ids = [row["id"] for row in profiles]
+
+        embedding_files = [
+            row["embedding_path"]
+            for row in profiles
+            if row["embedding_path"]
+        ]
+
+        sample_files = []
+
+        if profile_ids:
+            placeholders = ",".join("?" for _ in profile_ids)
+
+            samples = conn.execute(
+                f"""
+                SELECT file_path
+                FROM voice_samples
+                WHERE profile_id IN ({placeholders})
+                """,
+                tuple(profile_ids),
+            ).fetchall()
+
+            sample_files = [
+                row["file_path"]
+                for row in samples
+                if row["file_path"]
+            ]
+
+        # Preserve an audit record before deletion.
+        conn.execute(
+            """
+            INSERT INTO audit_logs(
+                employee_id,
+                event,
+                details
+            )
+            VALUES (?, ?, ?)
+            """,
+            (
+                db_employee_id,
+                "EMPLOYEE_DELETED",
+                (
+                    f"Employee {employee_id} ({employee['name']}) "
+                    f"permanently deleted; "
+                    f"voice_profiles={len(profiles)}"
+                ),
+            ),
+        )
+
+        # Remove voice samples.
+        if profile_ids:
+            placeholders = ",".join("?" for _ in profile_ids)
+
+            conn.execute(
+                f"""
+                DELETE FROM voice_samples
+                WHERE profile_id IN ({placeholders})
+                """,
+                tuple(profile_ids),
+            )
+
+        # Remove voice profiles.
+        conn.execute(
+            """
+            DELETE FROM speaker_profiles
+            WHERE employee_id = ?
+            """,
+            (db_employee_id,),
+        )
+
+        # Remove RBAC assignments.
+        conn.execute(
+            """
+            DELETE FROM employee_permissions
+            WHERE employee_id = ?
+            """,
+            (db_employee_id,),
+        )
+
+        # Remove employee.
+        conn.execute(
+            """
+            DELETE FROM employees
+            WHERE id = ?
+            """,
+            (db_employee_id,),
+        )
+
+    # Remove physical voice files after DB deletion.
+    for file_path in embedding_files + sample_files:
+        try:
+            if file_path and os.path.isfile(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
+
+
+# ============================================================
 # PROFILE APPROVAL
 # ============================================================
 
