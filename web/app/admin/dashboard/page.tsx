@@ -286,6 +286,9 @@ export default function AdminDashboard() {
   const [showDelete, setShowDelete] =
     useState(false);
 
+  const [showDeleteEmployee, setShowDeleteEmployee] =
+    useState(false);
+
   /* -------------------------------------------------------
      PENDING APPROVAL
   ------------------------------------------------------- */
@@ -1034,6 +1037,50 @@ export default function AdminDashboard() {
           err instanceof Error
             ? err.message
             : "Failed to delete voice profile."
+        );
+      } finally {
+        setSaving(false);
+      }
+    };
+
+  /* =========================================================
+     DELETE EMPLOYEE
+  ========================================================= */
+
+  const deleteEmployee =
+    async () => {
+      if (!selectedEmployee) {
+        return;
+      }
+
+      setSaving(true);
+      setError("");
+      setSuccess("");
+
+      try {
+        await apiFetch(
+          `/api/management/employees/${encodeURIComponent(
+            selectedEmployee.employee_id
+          )}`,
+          {
+            method: "DELETE",
+          }
+        );
+
+        setShowDeleteEmployee(false);
+        setShowEdit(false);
+        setSelectedEmployee(null);
+
+        setSuccess(
+          `Employee "${selectedEmployee.name}" was deleted permanently.`
+        );
+
+        await loadDashboard();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to delete employee."
         );
       } finally {
         setSaving(false);
@@ -2494,6 +2541,34 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
+                {/* Danger Zone */}
+
+                <div className="rounded-2xl border border-red-400/15 bg-red-400/[0.025] p-5">
+                  <p className="text-[10px] uppercase tracking-[0.25em] text-red-300/60">
+                    Danger Zone
+                  </p>
+
+                  <h3 className="mt-3 text-sm text-white/75">
+                    Delete employee
+                  </h3>
+
+                  <p className="mt-2 text-xs leading-5 text-white/30">
+                    Permanently remove this employee and
+                    their associated voice identity.
+                    This action cannot be undone.
+                  </p>
+
+                  <button
+                    onClick={() =>
+                      setShowDeleteEmployee(true)
+                    }
+                    disabled={saving}
+                    className="mt-5 rounded-lg border border-red-400/20 bg-red-400/[0.04] px-4 py-2.5 text-[10px] text-red-300/70 transition hover:border-red-400/40 hover:bg-red-400/[0.08] hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Delete Employee
+                  </button>
+                </div>
+
                 {/* Save */}
 
                 <div className="flex flex-col-reverse gap-3 border-t border-white/10 pt-6 sm:flex-row sm:justify-end">
@@ -2589,6 +2664,100 @@ export default function AdminDashboard() {
                   {saving
                     ? "Deleting..."
                     : "Delete profile"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* =====================================================
+          DELETE EMPLOYEE MODAL
+      ===================================================== */}
+
+      {showDeleteEmployee &&
+        selectedEmployee && (
+          <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/90 px-4 backdrop-blur-md">
+            <div className="w-full max-w-md rounded-3xl border border-red-400/20 bg-[#080909] p-7 shadow-2xl">
+
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-red-400/20 bg-red-400/[0.05] text-red-300">
+                !
+              </div>
+
+              <p className="mt-5 text-[9px] uppercase tracking-[0.3em] text-red-300/60">
+                Permanent Action
+              </p>
+
+              <h3 className="mt-2 text-xl">
+                Delete employee?
+              </h3>
+
+              <p className="mt-3 text-sm leading-6 text-white/35">
+                This will permanently remove the
+                employee and their associated voice
+                identity.
+              </p>
+
+              <div className="mt-5 space-y-3 rounded-2xl border border-white/10 bg-white/[0.02] p-5">
+                <div>
+                  <p className="text-[9px] uppercase tracking-[0.2em] text-white/25">
+                    Employee
+                  </p>
+
+                  <p className="mt-1 text-sm text-white/75">
+                    {selectedEmployee.name}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[9px] uppercase tracking-[0.2em] text-white/25">
+                    Employee ID
+                  </p>
+
+                  <p className="mt-1 font-mono text-xs text-cyan-300/70">
+                    {selectedEmployee.employee_id}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[9px] uppercase tracking-[0.2em] text-white/25">
+                    Voice Profile
+                  </p>
+
+                  <p className="mt-1 font-mono text-xs text-white/40">
+                    {selectedEmployee.voice_profile_id ||
+                      "No voice profile"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 rounded-xl border border-red-400/10 bg-red-400/[0.03] p-4">
+                <p className="text-xs leading-5 text-red-300/70">
+                  This action cannot be undone. The employee
+                  will disappear from the employee directory
+                  and their associated voice identity will be
+                  removed.
+                </p>
+              </div>
+
+              <div className="mt-6 flex gap-3">
+                <button
+                  disabled={saving}
+                  onClick={() =>
+                    setShowDeleteEmployee(false)
+                  }
+                  className="flex-1 rounded-xl border border-white/10 px-4 py-3 text-xs text-white/50 transition hover:border-white/20 hover:text-white disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  disabled={saving}
+                  onClick={deleteEmployee}
+                  className="flex-1 rounded-xl bg-red-500/90 px-4 py-3 text-xs font-medium text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {saving
+                    ? "Deleting..."
+                    : "Delete Employee"}
                 </button>
               </div>
             </div>
