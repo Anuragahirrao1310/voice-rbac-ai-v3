@@ -1109,7 +1109,7 @@ export default function AdminDashboard() {
 
   const profileClass =
     (
-      status?: string
+      status?: string | null
     ) => {
       const value =
         (
@@ -1674,7 +1674,7 @@ export default function AdminDashboard() {
 
                                   <span
                                     className={`mt-2 inline-block rounded-full border px-2 py-1 text-[9px] ${profileClass(
-                                      employee.voice_profile_status
+                                      employee.voice_profile_status ?? undefined
                                     )}`}
                                   >
                                     {employee.voice_profile_status ||
