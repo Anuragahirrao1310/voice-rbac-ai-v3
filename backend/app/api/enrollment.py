@@ -2,9 +2,17 @@ import os
 import uuid
 import wave
 
+import torch
+import torch.nn.functional as F
+
 from fastapi import APIRouter, File, UploadFile, HTTPException
 
-from app.database.repositories import create_pending_profile
+from app.database.repositories import (
+    create_pending_profile,
+    set_profile_embedding,
+)
+
+from app.speaker.recognizer import SpeakerRecognizer
 
 
 router = APIRouter(
@@ -29,8 +37,19 @@ RECORDING_DIR = os.path.join(
     "recordings"
 )
 
+EMBEDDING_DIR = os.path.join(
+    BASE_DIR,
+    "data",
+    "embeddings"
+)
+
 os.makedirs(
     RECORDING_DIR,
+    exist_ok=True
+)
+
+os.makedirs(
+    EMBEDDING_DIR,
     exist_ok=True
 )
 
@@ -43,6 +62,21 @@ EXPECTED_SAMPLES = 5
 EXPECTED_SAMPLE_RATE = 16000
 MIN_DURATION = 9.0
 MAX_DURATION = 11.0
+
+
+# =====================================================
+# SPEAKER RECOGNIZER
+# =====================================================
+
+print("")
+print("=" * 60)
+print("ENROLLMENT SPEAKER MODEL")
+print("=" * 60)
+
+speaker_recognizer = SpeakerRecognizer()
+
+print("Enrollment speaker model ready.")
+print("=" * 60)
 
 
 # =====================================================
@@ -72,7 +106,9 @@ async def save_upload(
 # =====================================================
 
 def wav_info(path):
+
     try:
+
         with wave.open(path, "rb") as wav_file:
 
             sample_rate = wav_file.getframerate()
@@ -85,6 +121,7 @@ def wav_info(path):
             return sample_rate, duration
 
     except wave.Error:
+
         return None, None
 
 
@@ -96,9 +133,11 @@ def validate_wav(
     path: str,
     sample_number: int
 ):
+
     sample_rate, duration = wav_info(path)
 
     if sample_rate is None:
+
         raise HTTPException(
             status_code=400,
             detail=(
@@ -108,6 +147,7 @@ def validate_wav(
         )
 
     if sample_rate != EXPECTED_SAMPLE_RATE:
+
         raise HTTPException(
             status_code=400,
             detail=(
@@ -120,6 +160,7 @@ def validate_wav(
     if not (
         MIN_DURATION <= duration <= MAX_DURATION
     ):
+
         raise HTTPException(
             status_code=400,
             detail=(
@@ -130,6 +171,223 @@ def validate_wav(
         )
 
     return sample_rate, duration
+
+
+# =====================================================
+# GENERATE ECAPA EMBEDDING
+# =====================================================
+
+def generate_profile_embedding(saved_samples):
+
+    print("")
+    print("=" * 60)
+    print("ECAPA ENROLLMENT")
+    print("=" * 60)
+
+    embeddings = []
+
+    for index, sample in enumerate(
+        saved_samples,
+        start=1
+    ):
+
+        print(
+            f"[ENROLL] Generating embedding "
+            f"for sample {index}/"
+            f"{len(saved_samples)}..."
+        )
+
+        embedding = (
+            speaker_recognizer.audio_to_embedding(
+                sample["path"]
+            )
+        )
+
+        if embedding is None:
+
+            raise RuntimeError(
+                f"Could not generate embedding "
+                f"for sample {index}"
+            )
+
+        # Make sure every embedding is 1-D
+        embedding = embedding.squeeze()
+
+        # Normalize individual embedding
+        embedding = F.normalize(
+            embedding,
+            p=2,
+            dim=0
+        )
+
+        embeddings.append(embedding)
+
+    if not embeddings:
+
+        raise RuntimeError(
+            "No speaker embeddings were generated."
+        )
+
+    # -------------------------------------------------
+    # Average all enrollment embeddings
+    # -------------------------------------------------
+
+    final_embedding = torch.stack(
+        embeddings,
+        dim=0
+    ).mean(
+        dim=0
+    )
+
+    # -------------------------------------------------
+    # Final L2 normalization
+    # -------------------------------------------------
+
+    final_embedding = F.normalize(
+        final_embedding,
+        p=2,
+        dim=0
+    )
+
+    print(
+        "[ENROLL] Final embedding shape:",
+        tuple(final_embedding.shape)
+    )
+
+    print(
+        "[ENROLL] Final embedding ready."
+    )
+
+    print("=" * 60)
+
+    return final_embedding
+
+
+# =====================================================
+# SAVE ECAPA EMBEDDING
+# =====================================================
+
+def save_profile_embedding(
+    profile_id,
+    embedding
+):
+
+    embedding_filename = (
+        f"{profile_id}.pt"
+    )
+
+    embedding_path = os.path.join(
+        EMBEDDING_DIR,
+        embedding_filename
+    )
+
+    # CPU tensor is safer for later loading
+    embedding = embedding.detach().cpu()
+
+    torch.save(
+        embedding,
+        embedding_path
+    )
+
+    if not os.path.isfile(
+        embedding_path
+    ):
+
+        raise RuntimeError(
+            "Embedding file was not created."
+        )
+
+    print(
+        f"[ENROLL] Embedding saved: "
+        f"{embedding_path}"
+    )
+
+    # -------------------------------------------------
+    # Store path in database
+    # -------------------------------------------------
+
+    set_profile_embedding(
+        profile_id,
+        embedding_path
+    )
+
+    print(
+        "[ENROLL] Database embedding path updated."
+    )
+
+    return embedding_path
+
+
+# =====================================================
+# CREATE PROFILE + EMBEDDING
+# =====================================================
+
+def create_profile_with_embedding(
+    saved_samples
+):
+
+    # -------------------------------------------------
+    # Create pending profile
+    # -------------------------------------------------
+
+    profile_id = create_pending_profile(
+        saved_samples
+    )
+
+    try:
+
+        # -------------------------------------------------
+        # Generate ECAPA embedding
+        # -------------------------------------------------
+
+        embedding = generate_profile_embedding(
+            saved_samples
+        )
+
+        # -------------------------------------------------
+        # Save embedding
+        # -------------------------------------------------
+
+        embedding_path = save_profile_embedding(
+            profile_id,
+            embedding
+        )
+
+    except Exception as error:
+
+        print("")
+        print("=" * 60)
+        print("ENROLLMENT EMBEDDING ERROR")
+        print("=" * 60)
+        print(
+            "Error:",
+            type(error).__name__,
+            str(error)
+        )
+        print("=" * 60)
+
+        # Do NOT silently create a profile
+        # without an embedding.
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Voice profile was created, "
+                "but ECAPA speaker embedding "
+                "generation failed. "
+                "Please try enrollment again."
+            )
+        )
+
+    print("")
+    print("=" * 60)
+    print("ENROLLMENT COMPLETE")
+    print("=" * 60)
+    print("Profile ID:", profile_id)
+    print("Embedding:", embedding_path)
+    print("Status: PENDING")
+    print("=" * 60)
+
+    return profile_id, embedding_path
 
 
 # =====================================================
@@ -180,6 +438,7 @@ async def upload_enrollment_sample(
     if not (
         1 <= sample_number <= EXPECTED_SAMPLES
     ):
+
         raise HTTPException(
             status_code=400,
             detail=(
@@ -197,7 +456,10 @@ async def upload_enrollment_sample(
         enrollment_id
     )
 
-    if not os.path.isdir(enrollment_dir):
+    if not os.path.isdir(
+        enrollment_dir
+    ):
+
         raise HTTPException(
             status_code=404,
             detail="Enrollment session not found."
@@ -246,8 +508,13 @@ async def upload_enrollment_sample(
             f"sample_{index}.wav"
         )
 
-        if os.path.exists(sample_path):
-            uploaded_samples.append(index)
+        if os.path.exists(
+            sample_path
+        ):
+
+            uploaded_samples.append(
+                index
+            )
 
     # -------------------------------------------------
     # Response
@@ -264,11 +531,13 @@ async def upload_enrollment_sample(
         "expected_samples": EXPECTED_SAMPLES,
         "status": (
             "READY"
-            if len(uploaded_samples) == EXPECTED_SAMPLES
+            if len(uploaded_samples)
+            == EXPECTED_SAMPLES
             else "RECORDING"
         ),
         "message": (
-            f"Sample {sample_number} uploaded successfully."
+            f"Sample {sample_number} "
+            "uploaded successfully."
         )
     }
 
@@ -293,7 +562,10 @@ async def complete_enrollment(
         enrollment_id
     )
 
-    if not os.path.isdir(enrollment_dir):
+    if not os.path.isdir(
+        enrollment_dir
+    ):
+
         raise HTTPException(
             status_code=404,
             detail="Enrollment session not found."
@@ -315,7 +587,10 @@ async def complete_enrollment(
             f"sample_{index}.wav"
         )
 
-        if not os.path.exists(path):
+        if not os.path.exists(
+            path
+        ):
+
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -338,11 +613,13 @@ async def complete_enrollment(
         )
 
     # -------------------------------------------------
-    # Existing V3 enrollment logic
+    # Create profile + ECAPA embedding
     # -------------------------------------------------
 
-    profile_id = create_pending_profile(
-        saved
+    profile_id, embedding_path = (
+        create_profile_with_embedding(
+            saved
+        )
     )
 
     # -------------------------------------------------
@@ -353,10 +630,12 @@ async def complete_enrollment(
         "success": True,
         "enrollment_id": enrollment_id,
         "profile_id": profile_id,
+        "embedding_path": embedding_path,
         "status": "PENDING",
         "samples": EXPECTED_SAMPLES,
         "message": (
-            "Voice profile created. "
+            "Voice profile created and "
+            "speaker embedding generated. "
             "Management approval is required "
             "before access is granted."
         )
@@ -421,9 +700,11 @@ async def new_profile(
             path
         )
 
-        sample_rate, duration = validate_wav(
-            path,
-            index
+        sample_rate, duration = (
+            validate_wav(
+                path,
+                index
+            )
         )
 
         saved.append(
@@ -434,16 +715,24 @@ async def new_profile(
             }
         )
 
-    profile_id = create_pending_profile(
-        saved
+    # -------------------------------------------------
+    # Create profile + ECAPA embedding
+    # -------------------------------------------------
+
+    profile_id, embedding_path = (
+        create_profile_with_embedding(
+            saved
+        )
     )
 
     return {
         "success": True,
         "profile_id": profile_id,
+        "embedding_path": embedding_path,
         "status": "PENDING",
         "message": (
-            "Voice profile created. "
+            "Voice profile created and "
+            "speaker embedding generated. "
             "Management approval is required "
             "before access is granted."
         )

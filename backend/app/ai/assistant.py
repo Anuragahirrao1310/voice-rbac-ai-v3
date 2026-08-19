@@ -11,15 +11,82 @@ Security boundary:
     This assistant must NEVER receive unauthorized company data.
 """
 
+import os
 import time
+from pathlib import Path
 
-from app.ai.ollama import OllamaClient
+from dotenv import load_dotenv
+from groq import Groq
 
+
+# ============================================================
+# LOAD PROJECT .ENV
+# ============================================================
+
+BASE_DIR = Path(__file__).resolve().parents[3]
+ENV_FILE = BASE_DIR / ".env"
+
+load_dotenv(ENV_FILE)
+
+
+# ============================================================
+# VOICE ASSISTANT
+# ============================================================
 
 class VoiceAssistant:
 
     def __init__(self):
-        self.llm = OllamaClient()
+
+        print("")
+        print("=" * 60)
+        print("GROQ VOICE ASSISTANT INITIALIZATION")
+        print("=" * 60)
+
+        # ----------------------------------------------------
+        # Get Groq API key
+        # ----------------------------------------------------
+
+        api_key = os.getenv("GROQ_API_KEY")
+
+        if not api_key:
+
+            raise RuntimeError(
+                "GROQ_API_KEY is not set in the .env file."
+            )
+
+        # ----------------------------------------------------
+        # Groq client
+        # ----------------------------------------------------
+
+        self.llm = Groq(
+            api_key=api_key
+        )
+
+        # ----------------------------------------------------
+        # Select exact Groq model
+        # ----------------------------------------------------
+
+        self.model = "openai/gpt-oss-120b"
+
+        print(
+            f"[LLM] Model: {self.model}"
+        )
+
+        print(
+            f"[LLM] .env found: "
+            f"{ENV_FILE.exists()}"
+        )
+
+        print(
+            "[LLM] Groq client initialized."
+        )
+
+        print("=" * 60)
+
+
+    # ========================================================
+    # GENERATE ANSWER
+    # ========================================================
 
     def answer(
         self,
@@ -27,6 +94,7 @@ class VoiceAssistant:
         company_context,
         conversation_context=None,
     ):
+
         """
         Generate a concise, secure company answer.
 
@@ -36,9 +104,14 @@ class VoiceAssistant:
 
         assistant_start = time.perf_counter()
 
-        # =====================================================
+        print("")
+        print("=" * 60)
+        print("GROQ VOICE ASSISTANT")
+        print("=" * 60)
+
+        # ====================================================
         # 1. INPUT VALIDATION
-        # =====================================================
+        # ====================================================
 
         if not user_text or not user_text.strip():
 
@@ -50,17 +123,19 @@ class VoiceAssistant:
         user_text = user_text.strip()
 
         if company_context is None:
+
             company_context = (
                 "No authorized company information "
                 "is available for this request."
             )
 
         if conversation_context is None:
+
             conversation_context = ""
 
-        # =====================================================
-        # 2. COMPACT SECURE PROMPT
-        # =====================================================
+        # ====================================================
+        # 2. SECURE PROMPT
+        # ====================================================
 
         prompt_start = time.perf_counter()
 
@@ -130,7 +205,8 @@ Now answer the current question.
 """
 
         prompt_time = (
-            time.perf_counter() - prompt_start
+            time.perf_counter()
+            - prompt_start
         )
 
         print(
@@ -143,53 +219,80 @@ Now answer the current question.
             f"{len(prompt):,} characters"
         )
 
-        # =====================================================
-        # 3. OLLAMA GENERATION
-        # =====================================================
+        # ====================================================
+        # 3. GROQ GENERATION
+        # ====================================================
 
         llm_start = time.perf_counter()
 
         try:
 
-            answer = self.llm.generate(
-                prompt
+            response = self.llm.chat.completions.create(
+
+                model=self.model,
+
+                messages=[
+                    {
+                        "role": "user",
+                        "content": prompt,
+                    }
+                ],
+
+                temperature=0.2,
+
+                max_tokens=300,
+            )
+
+            answer = (
+                response
+                .choices[0]
+                .message
+                .content
             )
 
         except Exception as exc:
 
             llm_time = (
-                time.perf_counter() - llm_start
+                time.perf_counter()
+                - llm_start
             )
 
             print(
-                f"[PERF] Ollama generation: "
+                f"[PERF] Groq generation: "
                 f"{llm_time:.2f}s"
             )
 
             print(
-                "Ollama generation error:",
+                "Groq generation error:",
                 type(exc).__name__,
+            )
+
+            print(
+                "Error details:",
+                str(exc),
             )
 
             raise
 
         llm_time = (
-            time.perf_counter() - llm_start
+            time.perf_counter()
+            - llm_start
         )
 
         print(
-            f"[PERF] Ollama generation: "
+            f"[PERF] Groq generation: "
             f"{llm_time:.2f}s"
         )
 
-        # =====================================================
+        # ====================================================
         # 4. EMPTY RESPONSE
-        # =====================================================
+        # ====================================================
 
         if answer is None:
 
             total_time = (
-                time.perf_counter() - assistant_start
+                time.perf_counter()
+                - assistant_start
             )
 
             print(
@@ -207,7 +310,8 @@ Now answer the current question.
         if not answer:
 
             total_time = (
-                time.perf_counter() - assistant_start
+                time.perf_counter()
+                - assistant_start
             )
 
             print(
@@ -220,9 +324,9 @@ Now answer the current question.
                 "Please try again."
             )
 
-        # =====================================================
+        # ====================================================
         # 5. VOICE RESPONSE CLEANUP
-        # =====================================================
+        # ====================================================
 
         cleanup_start = time.perf_counter()
 
@@ -231,7 +335,8 @@ Now answer the current question.
         )
 
         cleanup_time = (
-            time.perf_counter() - cleanup_start
+            time.perf_counter()
+            - cleanup_start
         )
 
         print(
@@ -239,17 +344,18 @@ Now answer the current question.
             f"{cleanup_time:.2f}s"
         )
 
-        # =====================================================
+        # ====================================================
         # 6. TOTAL PERFORMANCE
-        # =====================================================
+        # ====================================================
 
         total_time = (
-            time.perf_counter() - assistant_start
+            time.perf_counter()
+            - assistant_start
         )
 
         print("")
         print("=" * 60)
-        print("VOICE ASSISTANT PERFORMANCE")
+        print("GROQ VOICE ASSISTANT PERFORMANCE")
         print("=" * 60)
 
         print(
@@ -258,7 +364,7 @@ Now answer the current question.
         )
 
         print(
-            f"Ollama generation : "
+            f"Groq generation   : "
             f"{llm_time:.2f}s"
         )
 
@@ -278,11 +384,16 @@ Now answer the current question.
 
         return answer
 
-    # =========================================================
-    # VOICE RESPONSE CLEANUP
-    # =========================================================
 
-    def _clean_voice_response(self, answer):
+    # ========================================================
+    # VOICE RESPONSE CLEANUP
+    # ========================================================
+
+    def _clean_voice_response(
+        self,
+        answer,
+    ):
+
         """
         Conservative cleanup for TTS.
         """
@@ -290,19 +401,41 @@ Now answer the current question.
         answer = answer.strip()
 
         # Remove markdown emphasis.
-        answer = answer.replace("**", "")
-        answer = answer.replace("__", "")
+        answer = answer.replace(
+            "**",
+            "",
+        )
+
+        answer = answer.replace(
+            "__",
+            "",
+        )
 
         # Remove heading markers.
         while answer.startswith("#"):
-            answer = answer[1:].lstrip()
 
-        # Convert common bullets to plain spoken text.
-        answer = answer.replace("\n- ", "\n")
-        answer = answer.replace("\n* ", "\n")
+            answer = (
+                answer[1:]
+                .lstrip()
+            )
+
+        # Convert common bullets
+        # to plain spoken text.
+
+        answer = answer.replace(
+            "\n- ",
+            "\n",
+        )
+
+        answer = answer.replace(
+            "\n* ",
+            "\n",
+        )
 
         # Remove excessive blank lines.
+
         while "\n\n\n" in answer:
+
             answer = answer.replace(
                 "\n\n\n",
                 "\n\n",

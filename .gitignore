@@ -80,4 +80,10 @@ Thumbs.db
 # =========================
 .vscode/*
 !.vscode/settings.json
-!.vscode/extensions.json
+!.vscode/extensions.json.venv/
+__pycache__/
+*.pyc
+.env
+*.db
+backend/data/recordings/
+backend/data/embeddings/

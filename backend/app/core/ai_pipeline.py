@@ -1,5 +1,4 @@
 import time
-
 from app.ai.assistant import VoiceAssistant
 from app.ai.resource_detector import detect_resource
 

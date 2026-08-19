@@ -1,57 +1,87 @@
 import os
 import time
-import wave
+from pathlib import Path
 
-from piper import PiperVoice
+from dotenv import load_dotenv
+from groq import Groq
 
+
+# ============================================================
+# LOAD PROJECT .ENV
+# ============================================================
+
+BASE_DIR = Path(__file__).resolve().parents[3]
+ENV_FILE = BASE_DIR / ".env"
+
+load_dotenv(ENV_FILE)
+
+
+# ============================================================
+# GROQ TEXT TO SPEECH
+# ============================================================
 
 class TextToSpeech:
 
     def __init__(
         self,
-        model_path="en_US-lessac-medium.onnx",
+        model="canopylabs/orpheus-v1-english",
+        voice="troy",
     ):
-        start = time.perf_counter()
-
-        self.model_path = os.path.abspath(model_path)
-
-        if not os.path.exists(self.model_path):
-            raise FileNotFoundError(
-                f"Piper model not found: {self.model_path}"
-            )
 
         print("")
         print("=" * 60)
-        print("PIPER TTS INITIALIZATION")
+        print("GROQ TTS INITIALIZATION")
         print("=" * 60)
 
+        # ----------------------------------------------------
+        # API KEY
+        # ----------------------------------------------------
+
+        api_key = os.getenv("GROQ_API_KEY")
+
+        if not api_key:
+            raise RuntimeError(
+                "GROQ_API_KEY is not set in the .env file."
+            )
+
+        # ----------------------------------------------------
+        # Groq client
+        # ----------------------------------------------------
+
+        self.client = Groq(
+            api_key=api_key
+        )
+
+        # ----------------------------------------------------
+        # TTS configuration
+        # ----------------------------------------------------
+
+        self.model = model
+        self.voice = voice
+
         print(
-            f"[TTS] Loading model: "
-            f"{self.model_path}"
-        )
-
-        # =====================================================
-        # LOAD PIPER MODEL ONCE
-        # =====================================================
-
-        self.voice = PiperVoice.load(
-            self.model_path
-        )
-
-        load_time = (
-            time.perf_counter() - start
+            f"[TTS] Model: {self.model}"
         )
 
         print(
-            f"[PERF] Piper model load: "
-            f"{load_time:.2f}s"
+            f"[TTS] Voice: {self.voice}"
         )
 
         print(
-            "[TTS] Piper model loaded and ready."
+            f"[TTS] .env found: "
+            f"{ENV_FILE.exists()}"
+        )
+
+        print(
+            "[TTS] Groq TTS ready."
         )
 
         print("=" * 60)
+
+
+    # ========================================================
+    # SYNTHESIZE
+    # ========================================================
 
     def synthesize(
         self,
@@ -63,48 +93,52 @@ class TextToSpeech:
 
         print("")
         print("=" * 60)
-        print("PIPER TTS")
+        print("GROQ TTS")
         print("=" * 60)
 
-        # =====================================================
-        # 1. INPUT VALIDATION
-        # =====================================================
-
-        input_start = time.perf_counter()
+        # ----------------------------------------------------
+        # Validate input
+        # ----------------------------------------------------
 
         if not text or not text.strip():
+
             raise ValueError(
                 "Text cannot be empty."
             )
 
         text = text.strip()
 
-        input_time = (
-            time.perf_counter()
-            - input_start
-        )
-
-        print(
-            f"[PERF] TTS input preparation: "
-            f"{input_time:.4f}s"
-        )
-
         print(
             f"[TTS] Text length: "
             f"{len(text)} characters"
         )
 
-        # =====================================================
-        # 2. OUTPUT PATH
-        # =====================================================
+        # ----------------------------------------------------
+        # Groq Orpheus currently accepts max 200 characters
+        # per request according to the Groq documentation.
+        # ----------------------------------------------------
+
+        if len(text) > 200:
+
+            print(
+                "[TTS] Text exceeds 200 characters."
+            )
+
+            raise ValueError(
+                "Groq Orpheus TTS supports a maximum "
+                "of 200 characters per request."
+            )
+
+        # ----------------------------------------------------
+        # Output path
+        # ----------------------------------------------------
 
         path_start = time.perf_counter()
 
         if output_path is None:
+
             output_path = os.path.join(
-                os.path.dirname(
-                    self.model_path
-                ),
+                str(BASE_DIR),
                 "voice_response.wav",
             )
 
@@ -117,6 +151,7 @@ class TextToSpeech:
         )
 
         if output_dir:
+
             os.makedirs(
                 output_dir,
                 exist_ok=True,
@@ -132,23 +167,24 @@ class TextToSpeech:
             f"{path_time:.4f}s"
         )
 
-        # =====================================================
-        # 3. PIPER SYNTHESIS
-        # =====================================================
+        # ----------------------------------------------------
+        # Groq TTS generation
+        # ----------------------------------------------------
 
         synthesis_start = time.perf_counter()
 
         try:
 
-            with wave.open(
-                output_path,
-                "wb",
-            ) as wav_file:
+            response = self.client.audio.speech.create(
+                model=self.model,
+                voice=self.voice,
+                input=text,
+                response_format="wav",
+            )
 
-                self.voice.synthesize_wav(
-                    text,
-                    wav_file,
-                )
+            response.write_to_file(
+                output_path
+            )
 
         except Exception as exc:
 
@@ -158,12 +194,12 @@ class TextToSpeech:
             )
 
             print(
-                f"[PERF] Piper synthesis: "
+                f"[PERF] Groq TTS: "
                 f"{synthesis_time:.2f}s"
             )
 
             print(
-                "[TTS] Synthesis error:",
+                "[TTS] Groq TTS error:",
                 type(exc).__name__,
             )
 
@@ -172,10 +208,15 @@ class TextToSpeech:
                 str(exc),
             )
 
+            print("=" * 60)
+
             raise RuntimeError(
-                f"Piper TTS synthesis failed: "
-                f"{exc}"
+                f"Groq TTS synthesis failed: {exc}"
             ) from exc
+
+        # ----------------------------------------------------
+        # Synthesis timing
+        # ----------------------------------------------------
 
         synthesis_time = (
             time.perf_counter()
@@ -183,19 +224,20 @@ class TextToSpeech:
         )
 
         print(
-            f"[PERF] Piper synthesis: "
+            f"[PERF] Groq TTS synthesis: "
             f"{synthesis_time:.2f}s"
         )
 
-        # =====================================================
-        # 4. VERIFY OUTPUT
-        # =====================================================
+        # ----------------------------------------------------
+        # Verify output
+        # ----------------------------------------------------
 
         file_start = time.perf_counter()
 
         if not os.path.exists(output_path):
+
             raise RuntimeError(
-                "Piper completed but the WAV "
+                "Groq TTS completed but the WAV "
                 "file was not created."
             )
 
@@ -218,9 +260,9 @@ class TextToSpeech:
             f"{file_size:,} bytes"
         )
 
-        # =====================================================
-        # 5. TOTAL PERFORMANCE
-        # =====================================================
+        # ----------------------------------------------------
+        # Total
+        # ----------------------------------------------------
 
         total_time = (
             time.perf_counter()
@@ -229,13 +271,8 @@ class TextToSpeech:
 
         print("")
         print("=" * 60)
-        print("PIPER TTS PERFORMANCE")
+        print("GROQ TTS PERFORMANCE")
         print("=" * 60)
-
-        print(
-            f"Input preparation : "
-            f"{input_time:.4f}s"
-        )
 
         print(
             f"Output path       : "
@@ -243,7 +280,7 @@ class TextToSpeech:
         )
 
         print(
-            f"Piper synthesis   : "
+            f"Groq synthesis    : "
             f"{synthesis_time:.2f}s"
         )
 
