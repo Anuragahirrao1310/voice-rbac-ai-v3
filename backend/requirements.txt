@@ -2,3 +2,12 @@ fastapi
 uvicorn[standard]
 python-multipart
 pydantic
+python-dotenv
+groq
+torch
+torchaudio
+speechbrain
+scipy
+numpy
+soundfile
+librosa
