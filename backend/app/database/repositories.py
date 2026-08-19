@@ -868,6 +868,63 @@ def get_all_voice_profiles():
 # AUDIT LOGS
 # ============================================================
 
+# ============================================================
+# AUDIT LOGS
+# ============================================================
+
+def log_audit_event(
+    employee_id=None,
+    event="UNKNOWN",
+    details="",
+    profile_id=None,
+):
+    """
+    Record a security/audit event.
+
+    Stores metadata only.
+    Do not store passwords, API keys,
+    company data, audio, or full AI responses.
+    """
+
+    with connection() as conn:
+
+        db_employee_id = None
+
+        # Convert external employee ID such as EMP001
+        # to the internal database employee ID.
+        if employee_id:
+
+            row = conn.execute(
+                """
+                SELECT id
+                FROM employees
+                WHERE employee_id = ?
+                """,
+                (employee_id,),
+            ).fetchone()
+
+            if row:
+                db_employee_id = row["id"]
+
+        conn.execute(
+            """
+            INSERT INTO audit_logs(
+                employee_id,
+                profile_id,
+                event,
+                details
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                db_employee_id,
+                profile_id,
+                event,
+                details,
+            ),
+        )
+
+
 def get_all_audit_logs(limit=100):
     with connection() as conn:
 
@@ -900,6 +957,7 @@ def get_all_audit_logs(limit=100):
         ).fetchall()
 
         return [dict(row) for row in rows]
+    
 
 
 # ============================================================

@@ -118,19 +118,35 @@ function toStringArray(value: unknown): string[] {
   );
 }
 
-function extractPermissions(
-  value: unknown
-): string[] {
+function extractPermissions(value: unknown): string[] {
   if (Array.isArray(value)) {
     return toStringArray(value);
   }
 
-  if (
-    value &&
-    typeof value === "object"
-  ) {
+  if (value && typeof value === "object") {
     const objectValue =
       value as Record<string, unknown>;
+
+    // Backend returns:
+    // {
+    //   finance: "Company financial information",
+    //   hr: "HR and employee information",
+    //   sales: "Sales information",
+    //   operations: "Operations information",
+    //   reports: "Company reports",
+    //   projects: "Project information"
+    // }
+
+    const permissionKeys = Object.entries(objectValue)
+      .filter(
+        ([, description]) =>
+          typeof description === "string"
+      )
+      .map(([name]) => name);
+
+    if (permissionKeys.length > 0) {
+      return [...new Set(permissionKeys)];
+    }
 
     const possibleKeys = [
       "permissions",
@@ -141,60 +157,18 @@ function extractPermissions(
     ];
 
     for (const key of possibleKeys) {
-      const result =
-        objectValue[key];
+      const result = objectValue[key];
 
       if (Array.isArray(result)) {
         return toStringArray(result);
       }
     }
 
-    const flattened: string[] = [];
-
-    for (const item of Object.values(
-      objectValue
-    )) {
-      if (!Array.isArray(item)) {
-        continue;
-      }
-
-      for (const permission of item) {
-        if (
-          typeof permission ===
-          "string"
-        ) {
-          flattened.push(permission);
-        } else if (
-          permission &&
-          typeof permission ===
-            "object"
-        ) {
-          const permissionObject =
-            permission as Record<
-              string,
-              unknown
-            >;
-
-          const name =
-            permissionObject.name ??
-            permissionObject.permission ??
-            permissionObject.key;
-
-          if (
-            typeof name === "string"
-          ) {
-            flattened.push(name);
-          }
-        }
-      }
-    }
-
-    return [
-      ...new Set(flattened),
-    ];
+    return [];
   }
 
   return [];
+
 }
 
 /* =========================================================
@@ -1099,13 +1073,10 @@ export default function AdminDashboard() {
         true ||
       employee.active === 1;
 
-  const accessClass =
-    (
-      active: boolean
-    ) =>
-      active
-        ? "border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-300"
-        : "border-red-400/20 bg-red-400/[0.06] text-red-300";
+  const accessClass = (active: boolean) =>
+  active
+    ? "border-emerald-400/20 bg-emerald-400/[0.06] text-emerald-300"
+    : "border-red-400/20 bg-red-400/[0.06] text-red-300";
 
   const profileClass =
     (

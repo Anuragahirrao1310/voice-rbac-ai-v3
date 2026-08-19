@@ -78,6 +78,7 @@ DEFAULT_PERMISSIONS = {
     "operations": "Operations information",
     "reports": "Company reports",
     "projects": "Project information",
+    "executive": "Executive and company-wide business information",
 }
 
 @contextmanager
